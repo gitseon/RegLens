@@ -1,0 +1,37 @@
+# RegLens 실행 설정 — 코드를 고치지 않고 값만 바꿔 근거가 어떻게 달라지는지 비교한다. (요구사항 2.5)
+
+[models]
+chat = "gpt-6.1-sol"   # 최종 답변·광고 판정처럼 정확성이 중요한 복잡한 작업
+fast = "gpt-6-luna"    # 검색어 추출·후보 선별·조건 선별처럼 짧고 단순한 작업 (속도 우선)
+embedding = "text-embedding-3-small"
+base_url = "https://gms.ssafy.io/gmsapi/api.openai.com/v1/"
+
+[chunking]
+# 청크 크기와 중복 길이(글자 수). 바꾸면 scripts/reindex_docs.py 로 외부 문서 컬렉션을 다시 만든다.
+chunk_size = 1000
+chunk_overlap = 200
+
+[retrieval]
+top_k = 6                 # 외부 문서 청크 근거 수. 메타데이터 청크 1건은 항상 별도로 포함된다.
+search_type = "similarity" # "similarity" | "mmr"
+mmr_fetch_k = 30          # mmr 일 때 먼저 가져올 후보 수. 이 중 top_k 건을 다양성 기준으로 고른다.
+mmr_lambda = 0.5          # 0=다양성 우선, 1=유사도 우선
+condition_candidates = 15 # 조건 기반 탐색에서 LLM 선별 전에 가져올 후보 수
+
+[collection]
+candidates_per_query = 4  # 검색어 하나당 출처별 후보 수
+max_selected_docs = 4     # 질문 하나에 새로 색인할 문서 상한 (선택한 항목 자신의 문서는 제외)
+request_interval_sec = 0.6 # 외부 호출 사이 최소 간격
+max_retries = 4
+timeout_sec = 25
+
+[paths]
+data_dir = "data"
+items_file = "data/items.json"
+chroma_dir = "data/chroma"
+collect_cache = "data/collect_cache.json"
+source_log = "data/source_log.json"
+
+[collections]
+meta = "reglens_meta"
+docs = "reglens_docs"

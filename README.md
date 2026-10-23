@@ -1,93 +1,271 @@
-# AI 코어프로젝트 2_금융상품점검서비스_대전_4반_남기선
+# AI 코어프로젝트 2_금융규제근거점검서비스_대전_4반_남기선
 
+## RegLens — 시점을 아는 금융 규제 근거 검색 + 광고 문구 점검
 
+금융위원회 소관 **법령·감독규정 249건**을 항목으로, 법제처 법령 본문과 한국어 위키백과를 근거로 답하는 RAG 서비스입니다.
+모든 답변에 근거 번호(`[근거 N]`)와 원문 출처를 붙이고, 근거가 없으면 "확인되지 않는다"고 답합니다.
 
-## Getting started
+> 본 서비스는 공개된 법령·규정 문서를 검색해 요약한 참고 정보이며, 법률 자문이나 전문가의 판단을 대신하지 않습니다.
 
-To make it easy for you to get started with GitLab, here's a list of recommended next steps.
+## 무엇이 다른가
 
-Already a pro? Just edit this README.md and make it your own. Want to make it easy? [Use the template at the bottom](#editing-this-readme)!
+| 기능 | 설명 |
+|---|---|
+| **시점 인지 조회** | 질문에 날짜를 넣으면("2020년 8월 20일 기준 …") 그 시점에 시행 중이던 개정 이력 버전의 조문으로 답합니다. 법제처 연혁 목록(시행일·일련번호)을 이용합니다. |
+| **광고 문구 점검** (도메인 특화) | 금융 광고·상품설명 문구를 금융소비자 보호에 관한 법률·시행령·감독규정의 조문에 비추어 문구별로 판정하고 조문을 인용합니다. 근거를 대지 못한 판정은 자동으로 `확인 불가`가 됩니다. |
+| **조건으로 찾기** | "가상자산 이용자 자산 보호와 관련된 법"처럼 자연어로 찾으면 조건에 맞는 항목만 카드로 보여 주고, 카드를 누르면 그 항목의 대화로 이어집니다. |
 
-## Add your files
-
-* [Create](https://docs.gitlab.com/user/project/repository/web_editor/#create-a-file) or [upload](https://docs.gitlab.com/user/project/repository/web_editor/#upload-a-file) files
-* [Add files using the command line](https://docs.gitlab.com/topics/git/add_files/#add-files-to-a-git-repository) or push an existing Git repository with the following command:
+## 구조
 
 ```
-cd existing_repo
-git remote add origin https://lab.ssafy.com/s16/b04/aicorepjt02/1636552.git
-git branch -M master
-git push -uf origin master
+(프로젝트 루트)
+  app.py                 Streamlit 화면 (UI 만 담당)
+  config.toml / config.py  청크 크기·중복 길이·Top-k·검색 방식·모델 등 실행 설정, 환경변수
+  prompts.py             프롬프트 (검색어 추출 / 후보 선별 / 답변 생성 / 광고 점검 / 조건 선별)
+  collector.py           외부 문서 수집: 검색어 추출 → 후보 검색 → 선별 → 본문 수집 → 색인, 캐시
+  indexing.py / store.py 청킹·임베딩·색인, ChromaDB 컬렉션
+  retrieval.py           두 컬렉션 검색·병합·중복 제거, 유사도/MMR
+  graph.py               LangGraph: retrieve → generate
+  features.py            조건 기반 탐색, 광고 문구 점검
+  citations.py           [근거 N] 파싱, 표시용 서식 정리
+  llm.py                 LLM·임베딩 연결, LLM 출력(JSON) 파싱
+  data_prep/             ★ 도메인에 묶인 코드는 여기에만 (법제처·위키 클라이언트, 항목 구성)
+  scripts/               build_items · index_meta · reindex_docs · show_graph · compare_rag
+  tests/                 pytest 71개 (외부 호출·API 키 없이 실행)
+  data/                  items.json(항목 메타데이터 249건), source_log.json(출처·이용 조건 기록)
+  docs/                  요구사항 정의서 · RAG 파이프라인 설계문서 · 검증 결과 · RAG 전후 비교 · 셀프 체크리스트
+  screenshots/           검증 증빙 캡처 21개
 ```
 
-## Integrate with your tools
+다른 도메인으로 바꾸려면 `data_prep/`(항목 목록, 항목 텍스트, 문서 출처)와 `prompts.py`의 역할 문구만 고치면 됩니다.
 
-* [Set up project integrations](https://lab.ssafy.com/s16/b04/aicorepjt02/1636552/-/settings/integrations)
+## 실행 방법
 
-## Collaborate with your team
+```bash
+python -m venv .venv
+source .venv/Scripts/activate            # Windows (Git Bash)
+pip install -r requirements.txt
 
-* [Invite team members and collaborators](https://docs.gitlab.com/user/project/members/)
-* [Create a new merge request](https://docs.gitlab.com/user/project/merge_requests/creating_merge_requests/)
-* [Automatically close issues from merge requests](https://docs.gitlab.com/user/project/issues/managing_issues/#closing-issues-automatically)
-* [Enable merge request approvals](https://docs.gitlab.com/user/project/merge_requests/approvals/)
-* [Set auto-merge](https://docs.gitlab.com/user/project/merge_requests/auto_merge/)
+copy .env.example .env                    # 그리고 GMS_KEY, WIKI_CONTACT 를 채운다
 
-## Test and Deploy
+python scripts/build_items.py             # ① 항목 메타데이터 수집 → data/items.json (수 분, 키 불필요)
+python scripts/index_meta.py              # ② 메타데이터 색인 (RAG 1, GMS_KEY 필요)
+streamlit run app.py                      # ③ 앱 실행 — 외부 문서는 질문할 때 수집·색인된다 (RAG 2)
+```
 
-Use the built-in continuous integration in GitLab.
+- `data/items.json`이 이미 들어 있으면 ①은 건너뛰어도 됩니다(조문이 개정되었는지 확인하려면 다시 실행).
+- ②는 여러 번 실행해도 청크 수가 늘지 않습니다(청크 ID = 항목 ID).
+- 처음 질문하는 항목은 법령 본문을 받아 색인하느라 수 초~수십 초 걸립니다. 진행 상태가 화면에 표시되고, 같은 질문과 같은 검색어는 다시 수집하지 않습니다.
 
-* [Get started with GitLab CI/CD](https://docs.gitlab.com/ci/quick_start/)
-* [Analyze your code for known vulnerabilities with Static Application Security Testing (SAST)](https://docs.gitlab.com/user/application_security/sast/)
-* [Deploy to Kubernetes, Amazon EC2, or Amazon ECS using Auto Deploy](https://docs.gitlab.com/topics/autodevops/requirements/)
-* [Use pull-based deployments for improved Kubernetes management](https://docs.gitlab.com/user/clusters/agent/)
-* [Set up protected environments](https://docs.gitlab.com/ci/environments/protected_environments/)
+테스트: `python -m pytest tests -q` → 71 passed (외부 호출·API 키 없이 실행됩니다.)
 
-***
+## 데이터 준비·색인 절차 요약
 
-# Editing this README
+1. `build_items.py` — 법제처 Open API에서 금융위원회(소관부처코드 1160100) 소관 현행 법령·행정규칙 목록을 받고, 각 본문에서 목적(제1조)과 조문 제목을 뽑아 항목 메타데이터를 만든다.
+2. `index_meta.py` — 항목 1건을 `명칭·약칭·구분·소관부처·시행일·목적·주요 조문` 하나의 텍스트로 만들어 `reglens_meta` 컬렉션에 색인한다.
+3. 앱에서 질문 → 선택 항목의 법령 본문(과 같은 이름의 위키 문서가 있으면 그것)을 **항상** 색인 → LLM이 검색어 추출 → 법제처·위키 검색 → LLM이 후보 선별 → 선별된 문서 본문 수집 → 청킹·색인(`reglens_docs`).
+4. 검색 → 두 컬렉션 병합·중복 제거 → 답변 생성 → 인용된 근거만 화면에 표시.
 
-When you're ready to make this README your own, just edit this file and use the handy template below (or feel free to structure it however you want - this is just a starting point!). Thanks to [makeareadme.com](https://www.makeareadme.com/) for this template.
+자세한 내용은 [RAG 파이프라인 설계문서](docs/RAG_파이프라인_설계문서.md)를 참고하세요.
 
-## Suggestions for a good README
+## 전체 기능 설명
 
-Every project is different, so consider which of these sections apply to yours. The sections used in the template are suggestions for most open source projects. Also keep in mind that while a README can be too long and detailed, too long is better than too short. If you think your README is too long, consider utilizing another form of documentation rather than cutting out information.
+### 필수 기능 (F2001~F2012) — 전부 구현
 
-## Name
-Choose a self-explaining name for your project.
+각 기능의 설명 바로 아래에 해당 동작을 확인한 화면을 두었다. 파일명은 체크리스트의 증빙 칸과 같다.
 
-## Description
-Let people know what your project can do specifically. Provide context and add a link to any reference visitors might be unfamiliar with. A list of Features or a Background subsection can also be added here. If there are alternatives to your project, this is a good place to list differentiating factors.
+#### F2001 항목 메타데이터 적재
 
-## Badges
-On some READMEs, you may see small images that convey metadata, such as whether or not all the tests are passing for the project. You can use Shields to add some to your README. Many services also have instructions for adding a badge.
+법제처에서 금융위원회 소관 법령·행정규칙 **249건**을 받아, 항목 1건을 `명칭·약칭·구분·소관부처·시행일·목적·주요 조문`의 텍스트 하나로 만든다 (`data_prep/items.py`).
 
-## Visuals
-Depending on what you are making, it can be a good idea to include screenshots or even a video (you'll frequently see GIFs rather than actual videos). Tools like ttygif can help, but check out Asciinema for a more sophisticated method.
+<p>
+  <img src="screenshots/%ED%84%B0%EB%AF%B8%EB%84%90%EC%BA%A1%EC%B3%90.png" alt="터미널캡쳐" width="460">
+</p>
 
-## Installation
-Within a particular ecosystem, there may be a common way of installing things, such as using Yarn, NuGet, or Homebrew. However, consider the possibility that whoever is reading your README is a novice and would like more guidance. Listing specific steps helps remove ambiguity and gets people to using your project as quickly as possible. If it only runs in a specific context like a particular programming language version or operating system or has dependencies that have to be installed manually, also add a Requirements subsection.
+*▲ `터미널캡쳐.png` — 위쪽: 로드한 항목 수 249와 항목 1건의 색인 텍스트.*
 
-## Usage
-Use examples liberally, and show the expected output if you can. It's helpful to have inline the smallest example of usage that you can demonstrate, while providing links to more sophisticated examples if they are too long to reasonably include in the README.
+#### F2002 메타데이터 색인 (RAG 1)
 
-## Support
-Tell people where they can go to for help. It can be any combination of an issue tracker, a chat room, an email address, etc.
+`reglens_meta` 컬렉션에 항목당 청크 1개로 색인한다. 청크 ID = 항목 ID라 **다시 실행해도 249건이 유지**되고, 현재 색인 건수는 사이드바에 항상 표시된다.
 
-## Roadmap
-If you have ideas for releases in the future, it is a good idea to list them in the README.
+<p>
+  <img src="screenshots/14_%EB%A9%B4%EC%B1%85_%EC%83%89%EC%9D%B8%ED%98%84%ED%99%A9.jpg" alt="14_면책_색인현황" width="460">
+</p>
 
-## Contributing
-State if you are open to contributions and what your requirements are for accepting them.
+*▲ `14_면책_색인현황` — 사이드바의 색인 현황(항목 메타데이터 249건, 외부 문서 청크). 터미널 캡처의 `1회차·2회차 색인: 249 → 249`가 재실행 시 중복이 없음을 보여 준다.*
 
-For people who want to make changes to your project, it's helpful to have some documentation on how to get started. Perhaps there is a script that they should run or some environment variables that they need to set. Make these steps explicit. These instructions could also be useful to your future self.
+#### F2003·F2004 검색어 추출 · 외부 문서 수집 (프롬프트 1·2)
 
-You can also document commands to lint the code or run tests. These steps help to ensure high code quality and reduce the likelihood that the changes inadvertently break something. Having instructions for running tests is especially helpful if it requires external setup, such as starting a Selenium server for testing in a browser.
+“금융 법령 전문가·리서처” 역할의 프롬프트 1이 질문에서 검색어를 JSON 배열로 뽑고(선택 항목 자신은 항상 포함), 법제처(법령·행정규칙)와 위키백과에서 후보를 모은다. 프롬프트 2가 제목·요약만 보고 색인할 문서를 고르며, 본문과 원문 URL을 수집한다. **이미 수집한 질문·검색어는 다시 수집하지 않는다.**
 
-## Authors and acknowledgment
-Show your appreciation to those who have contributed to the project.
+<p>
+  <img src="screenshots/03_%EC%88%98%EC%A7%91%EB%82%B4%EC%97%AD.jpg" alt="03_수집내역" width="400">
+  <img src="screenshots/04_%EC%9E%AC%EC%A7%88%EB%AC%B8.jpg" alt="04_재질문" width="400">
+</p>
 
-## License
-For open source projects, say how it is licensed.
+*▲ 왼쪽 `03_수집내역` — 검색어 3개 / 항목 자신의 문서 2건 / **색인한 문서(예금자보호법 시행령)** / 버린 후보 / 새로 저장한 청크 89건. 오른쪽 `04_재질문` — 같은 질문을 다시 하면 “이미 수집한 질문이라 외부 문서를 다시 받지 않았습니다”, **새로 저장한 청크 0건**.*
 
-## Project status
-If you have run out of energy or time for your project, put a note at the top of the README saying that development has slowed down or stopped completely. Someone may choose to fork your project or volunteer to step in as a maintainer or owner, allowing your project to keep going. You can also make an explicit request for maintainers.
+#### F2005 외부 문서 색인 (RAG 2)
+
+수집한 문서를 청킹해 별도 컬렉션 `reglens_docs`에 색인한다. 청크 크기·중복 길이는 `config.toml`에서 조정하며, 청크 ID는 `항목ID:문서ID:순번`이라 여러 항목이 같은 문서를 수집해도 덮어쓰지 않는다.
+
+<p>
+  <img src="screenshots/%ED%84%B0%EB%AF%B8%EB%84%90%EC%BA%A1%EC%B3%90.png" alt="터미널캡쳐" width="460">
+</p>
+
+*▲ `터미널캡쳐.png` — 가운데 `[5번]`: 청크 크기·중복 1000/200 → 1,991건, 500/100 → 4,046건, 원복 → 1,991건.*
+
+#### F2006 근거 검색·병합
+
+선택 항목의 메타데이터 청크는 항상 포함하고, 외부 문서는 질문과 유사한 Top-k(설정)를 검색한다. 두 컬렉션의 결과를 병합하고 중복 청크를 제거한다.
+
+<p>
+  <img src="screenshots/06_topk2.jpg" alt="06_topk2" width="400">
+  <img src="screenshots/06_topk8.jpg" alt="06_topk8" width="400">
+</p>
+
+*▲ 왼쪽 Top-k 2 → `검색 결과 전체 3건`(메타 1 + 외부 2), 오른쪽 Top-k 8 → `9건`. Top-k 2에서는 핵심 조문이 빠져 답이 “종류 전체는 확인되지 않습니다”로 달라졌다.*
+
+#### F2007 근거 기반 답변 (프롬프트 3)
+
+LangGraph를 `retrieve → generate` **두 노드**로 구성한다. 검색된 문서의 내용만 사용하고, 근거에 출처 유형(항목 메타데이터/법령 본문/위키백과)을 구분하며, 근거가 없으면 추측하지 않고 “확인되지 않습니다”라고 답한다.
+
+<p>
+  <img src="screenshots/%ED%84%B0%EB%AF%B8%EB%84%90%EC%BA%A1%EC%B3%90.png" alt="터미널캡쳐" width="440">
+  <img src="screenshots/09_%EC%97%86%EB%8A%94%EB%82%B4%EC%9A%A9.jpg" alt="09_없는내용" width="440">
+</p>
+
+*▲ 왼쪽 `터미널캡쳐.png` 아래쪽 `[7번]` — 그래프 노드 `['retrieve', 'generate']`. 오른쪽 `09_없는내용` — 문서에 없는 질문(발의 의원·출생지)에 “제공된 문서에서 확인되지 않습니다”.*
+
+#### F2008 근거 표시
+
+답변 본문의 `[근거 N]`과 일치하는 **실제로 사용한 근거만** 제목·조·시행일·원문 링크와 함께 보여 준다. 인용된 근거가 없으면 그 사실을 안내한다(위 `09_없는내용`의 `ⓘ 답변에 인용된 근거가 없습니다`).
+
+<p>
+  <img src="screenshots/08_%EA%B7%BC%EA%B1%B0%ED%91%9C%EC%8B%9C.jpg" alt="08_근거표시" width="400">
+  <img src="screenshots/19_%EC%B6%9C%EC%B2%98%EC%A2%85%EB%A5%98.jpg" alt="19_출처종류" width="400">
+</p>
+
+*▲ 왼쪽 `08_근거표시` — 본문의 [근거 2][근거 7]과 펼친 근거 목록이 일치. 오른쪽 `19_출처종류` — `검색 결과 전체`에서 항목 메타데이터 / 법령 본문 / 위키백과(예금보험)가 구분되어 표시.*
+
+#### F2009 항목 선택 및 질의응답
+
+사이드바에서 질문할 법령·규정을 고르고 채팅한다. **항목마다 대화 기록이 따로 유지**되어 항목을 바꿔도 이전 대화가 섞이지 않는다.
+
+<p>
+  <img src="screenshots/10_B%EB%B9%88%ED%99%94%EB%A9%B4.jpg" alt="10_B빈화면" width="400">
+  <img src="screenshots/10_A%EB%B3%B5%EA%B7%80.jpg" alt="10_A복귀" width="400">
+</p>
+
+*▲ 왼쪽 `10_B빈화면` — 다른 항목으로 바꾸면 빈 대화. 오른쪽 `10_A복귀` — 원래 항목으로 돌아오면 앞의 대화가 그대로 남아 있음.*
+
+#### F2010 도메인 특화 기능
+
+① **시점 인지 조회**: 질문에 날짜를 넣으면(“2020년 8월 20일 기준 …”) 그 시점에 시행 중이던 개정 버전의 조문으로 답한다. ② **광고 문구 점검**: 금융 광고·상품설명 문구를 금융소비자 보호에 관한 법률·시행령·감독규정의 조문에 비추어 문구별로 판정하고 조문을 인용한다. 근거를 대지 못한 판정은 자동으로 `확인 불가`가 된다.
+
+<p>
+  <img src="screenshots/12_%EA%B4%91%EA%B3%A0%EC%A0%90%EA%B2%80.jpg" alt="12_광고점검" width="460">
+</p>
+
+*▲ `12_광고점검` — 판정 카드(🔴 위반 소지 높음 / 🟠 주의 / ⚪ 확인 불가)와 `판정에 사용한 근거`. 판정은 확정이 아니라 “검토 필요” 수준의 참고 자료이며 한계는 [검증 결과 3-2](docs/검증_결과.md)에 적었다. (시점 인지 조회는 실행 결과를 [검증 결과](docs/검증_결과.md) 3절에 기록했고 별도 화면 캡처는 없다.)*
+
+#### F2011 조건 기반 항목 탐색
+
+자연어 조건을 입력하면 메타데이터 색인에서 후보를 찾고 LLM이 조건에 맞는 항목만 골라 카드로 보여 준다. 카드를 누르면 그 항목의 대화로 이어진다.
+
+<p>
+  <img src="screenshots/11_%EC%A1%B0%EA%B1%B4%ED%83%90%EC%83%89.jpg" alt="11_조건탐색" width="300">
+  <img src="screenshots/11_%EC%B9%B4%EB%93%9C%EC%9D%B4%EB%8F%99.jpg" alt="11_카드이동" width="300">
+  <img src="screenshots/11_%EA%B2%B0%EA%B3%BC%EC%97%86%EC%9D%8C.jpg" alt="11_결과없음" width="300">
+</p>
+
+*▲ `11_조건탐색` — “가상자산 이용자 자산 보호와 관련된 법” → 관련 3건만 표시. `11_카드이동` — 카드를 누르면 그 항목의 질의응답 화면으로 이동. `11_결과없음` — 무관한 조건은 “조건에 맞는 항목을 찾지 못했습니다”.*
+
+#### F2012 진행 상태 및 안내
+
+수집·생성 중 진행 상태를 표시하고, 색인이 없거나 API 키가 없을 때 안내하며, 실패해도 **키·프롬프트·오류 추적 정보는 화면에 노출하지 않는다.** 법률·금융 도메인이므로 면책 안내를 항상 표시한다.
+
+<p>
+  <img src="screenshots/13_%EC%A7%84%ED%96%89%EC%83%81%ED%83%9C.jpg" alt="13_진행상태" width="250">
+  <img src="screenshots/13_%EC%83%89%EC%9D%B8%EC%97%86%EC%9D%8C.jpg" alt="13_색인없음" width="250">
+  <img src="screenshots/13_%ED%82%A4%EC%97%86%EC%9D%8C.jpg" alt="13_키없음" width="250">
+  <img src="screenshots/21_%EC%98%A4%EB%A5%98%EB%85%B8%EC%B6%9C%EC%97%86%EC%9D%8C.jpg" alt="21_오류노출없음" width="250">
+  <img src="screenshots/14_%EB%A9%B4%EC%B1%85_%EC%83%89%EC%9D%B8%ED%98%84%ED%99%A9.jpg" alt="14_면책_색인현황" width="250">
+</p>
+
+*▲ 위에서부터 차례로 `13_진행상태`(관련 문서를 찾고 있습니다…), `13_색인없음`(index_meta.py 안내), `13_키없음`(GMS_KEY 안내), `21_오류노출없음`(진행 상태가 “문서 수집에 실패했습니다”로 바뀌고 일반 안내만 표시), `14_면책_색인현황`(면책 안내).*
+
+비기능 요구사항(NF2001~NF2007)의 대조는 [요구사항 정의서](docs/요구사항_정의서.md)에 있다.
+
+## 심화 기능 적용 요약
+
+선택한 심화 기능은 **F2014 · F2015 · F2016**이고, **F2013(프론트엔드 직접 구현)은 선택하지 않았다**(화면은 Streamlit).
+
+#### F2014 MMR 검색
+
+사이드바 `검색 설정`의 검색 방식 또는 `config.toml`(`search_type`, 후보 30건 → 6건)로 유사도 검색과 MMR을 전환한다. 접근매체 질문에서 유사도는 서로 다른 (문서·조) 5개를, MMR은 6개를 가져와 다양성은 늘었지만, 같은 조(제2조)의 중복 청크가 빠지면서 **핵심 청크가 사라져 답이 “종류 전체는 확인되지 않습니다”로 나빠졌다.** 그래서 기본값은 유사도이고 MMR은 선택 사항이다. 비교의 수치는 [검증 결과 3-3](docs/검증_결과.md).
+
+<p>
+  <img src="screenshots/16_%EC%9C%A0%EC%82%AC%EB%8F%84.jpg" alt="16_유사도" width="400">
+  <img src="screenshots/16_MMR.jpg" alt="16_MMR" width="400">
+</p>
+
+*▲ 왼쪽 `16_유사도`(검색 방식 유사도, 5가지를 정확히 답함), 오른쪽 `16_MMR`(제51조·제1조가 들어오고 제2조 중복 청크가 빠져 답이 달라짐).*
+
+#### F2015 RAG 사용 전후 품질 비교
+
+근거 없이 답한 것과 근거를 붙여 답한 것을 5문항으로 나란히 두고, 법령 원문과 대조해 사실 정확성·근거 제시·모른다고 답하는지를 평가했다 → [docs/RAG_COMPARISON.md](docs/RAG_COMPARISON.md). **유명한 조문에서는 정확성 차이가 작았고(3문항 동일), RAG의 확실한 이득은 모든 답에 조문·시행일·원문 링크가 붙는다는 점**이었다. 반대로 망분리 문항에서는 검색이 전자금융감독규정 제15조를 놓쳐 RAG 답이 불완전했다.
+
+*(문서 결과물이라 화면 캡처 없음 — 위 링크의 표 참고)*
+
+#### F2016 여러 문서 출처 결합
+
+법령 본문(법제처)과 위키백과를 함께 색인하고 근거마다 출처 종류를 표시한다. 법령은 조문이 의미 단위라 **조문 경계를 지키며 묶어** 청킹하고, 위키백과는 줄글이라 **고정 크기·중복**으로 자른다([설계문서 3절](docs/RAG_파이프라인_설계문서.md)). 예: 예금자보호법 질문의 답변이 법령 본문과 위키백과 `예금보험`을 함께 인용한다.
+
+<p>
+  <img src="screenshots/19_%EC%B6%9C%EC%B2%98%EC%A2%85%EB%A5%98.jpg" alt="19_출처종류" width="460">
+</p>
+
+*▲ `19_출처종류` — 검색 결과 전체에 항목 메타데이터 / 법령 본문 / 위키백과가 구분되어 표시.*
+
+## 검증·제출 자료
+
+| 자료 | 위치 |
+|---|---|
+| 요구사항 정의서 (도메인 확정 근거, 요구사항 대조표) | [docs/요구사항_정의서.md](docs/요구사항_정의서.md) |
+| RAG 파이프라인 설계문서 | [docs/RAG_파이프라인_설계문서.md](docs/RAG_파이프라인_설계문서.md) |
+| 검증 결과 (4장 확인 항목별 결과, 테스트 결과표, 제출 전 점검 결과, 증빙 목록) | [docs/검증_결과.md](docs/검증_결과.md) |
+| 셀프 체크리스트 | `docs/셀프_체크리스트.xlsx` |
+| 증빙 스크린샷 | `screenshots/` |
+
+## 사용한 데이터·문서의 출처와 이용 조건
+
+| 출처 | 용도 | 이용 조건 |
+|---|---|---|
+| 법제처 국가법령정보 Open API (`law.go.kr/DRF`) | 항목 메타데이터(법령 117건·행정규칙 132건), 법령 본문·연혁 | 법령·고시·훈령은 저작권법 제7조에 따라 보호받지 않는 저작물입니다. API는 국가법령정보 공동활용 이용 안내에 따르며 출처를 표시합니다. |
+| 한국어 위키백과 API (`ko.wikipedia.org/w/api.php`) | 보조 설명 문서 | CC BY-SA 4.0 — 문서 제목·URL을 근거와 함께 표시합니다. User-Agent에 연락처를 넣습니다(`WIKI_CONTACT`). |
+
+수집 내역은 `data/source_log.json`에 기록됩니다.
+
+> **확인 필요**: 법제처 API의 정확한 이용약관 문구와 `OC` 값 사용 규정은 제출 전에 [open.law.go.kr](https://open.law.go.kr/)에서 직접 확인하세요.
+> `.env`의 `LAW_OC` 기본값 `test`는 공개 예시값입니다. 본인 ID를 신청해 넣는 것이 원칙입니다.
+
+## 운영 주의
+
+- **스크립트를 실행할 때는 앱(`streamlit run`)을 끄세요.** ChromaDB는 여러 프로세스가 같은 DB 폴더에 동시에 쓰는 것을 지원하지 않습니다.
+- **DB 저장 위치**: ChromaDB가 경로에 한글이 있으면 인덱스를 저장하지 못하므로(chromadb 1.5.9, Windows), 프로젝트 경로에 한글이 있으면 `%LOCALAPPDATA%\reglens\chroma`에 저장합니다. `REGLENS_CHROMA_DIR` 환경변수로 직접 지정할 수 있습니다. 위치는 `python scripts/index_meta.py` 출력에 표시됩니다.
+- 외부 문서 컬렉션이 손상되면 `python scripts/reindex_docs.py --rebuild`로 보관한 원문(`data/raw_docs`)에서 복구합니다. 새 경로로 옮겼을 때는 `index_meta.py`를 다시 실행하세요.
+
+## 알려진 한계
+
+- **위키백과 문서가 있는 항목은 249건 중 8건**(주요 법률만, 행정규칙은 0건)입니다. 모든 항목에 연결되는 설명 문서는 법제처 법령 본문이며, 위키백과는 검색어 기반의 보조 출처입니다.
+- 행정규칙은 `조문형식여부=N`인 경우 본문이 한 덩어리 문자열로 와서, 조문 머리를 규칙으로 찾아 나눕니다(금융투자업규정 411→672조문 등). 휴리스틱이라 드물게 부칙 속 번호가 조문으로 잡힐 수 있습니다.
+- 기준 시점 질문에서 **항목 자신**은 그 시점 버전이지만, 함께 수집한 관련 법령(예: 시행령)은 현행 버전입니다. 화면에 안내가 표시됩니다.
+- 법제처 연혁 목록에 빠진 개정본이 있으면 "그 시점 이전에 시행된 가장 가까운 버전"을 씁니다. 예: 전자금융감독규정에 2022-01-01 기준을 물으면 목록에 그 사이 개정본이 없어 2019-01-01 시행본이 선택됩니다. 실제로 쓴 시행일은 화면의 안내와 근거 제목에 표시됩니다.
+- 연혁 버전의 원문 링크는 법제처의 현행 페이지로 연결됩니다(제목에 시행일을 표시).
+- 모델 분담: 검색어 추출·후보 선별·조건 선별은 `gpt-6-luna`(`config.toml`의 `fast`), 최종 답변과 광고 판정은 `gpt-6.1-sol`(`chat`)을 씁니다.
+- 응답 속도: 처음 묻는 질문은 수집 단계에 LLM 호출이 2번 있어 모델 분담 후 대략 10~20초 걸립니다(외부 호출은 각 2초 이내, 병목은 LLM). 같은 질문은 캐시되어 수집 0초입니다.
+- LLM이 JSON 형식을 지키지 못하면 안전한 쪽으로 동작합니다(검색어는 질문으로 대체, 선별·판정은 비움/`확인 불가`). 실제 모델(`gpt-6.1-sol`, `gpt-6-luna`)로 실행해 형식은 지켜졌습니다.
+- 광고 문구 점검은 법 제22조제2항 같은 일반 조항에 기대는 경향이 있고 실행마다 판정이 달라질 수 있어, 확정 판정이 아니라 "검토 필요" 수준의 참고 자료입니다([검증 결과 3-2](docs/검증_결과.md)).
+- 질문의 어휘가 조문과 다르면 해당 조문이 검색되지 않을 수 있습니다. 예: "망분리 예외" 질문에서 전자금융감독규정 제15조는 Top-k를 12로 키워도 검색되지 않았습니다([검증 결과 3-3](docs/검증_결과.md)).
+
